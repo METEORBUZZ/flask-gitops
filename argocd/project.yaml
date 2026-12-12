@@ -6,24 +6,15 @@ metadata:
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
-  description: GitOps project for the Flask application and its NGINX ingress
+  description: GitOps project for the Flask application
   sourceRepos:
-    - https://github.com/REPLACE_WITH_OWNER/flask-gitops.git
-    - https://helm.nginx.com/stable
+    - https://github.com/METEORBUZZ/flask-gitops.git
   destinations:
     - namespace: flask-app
-      server: https://kubernetes.default.svc
-    - namespace: ingress-nginx
       server: https://kubernetes.default.svc
   clusterResourceWhitelist:
     - group: ""
       kind: Namespace
-    - group: networking.k8s.io
-      kind: IngressClass
-    - group: rbac.authorization.k8s.io
-      kind: ClusterRole
-    - group: rbac.authorization.k8s.io
-      kind: ClusterRoleBinding
   namespaceResourceWhitelist:
     - group: "*"
       kind: "*"

@@ -1,114 +1,86 @@
-# Argo CD Setup and GitOps (Hinglish)
+# Argo CD GitOps Configuration
 
-Yahan `AppProject`, Flask Helm Application, official NGINX Helm Application
-aur App of Apps root application define hain.
+Argo CD AppProject aur App of Apps plain Kubernetes YAML se Flask application
+manage karte hain. Is setup mein Ingress/controller nahi hai; Flask `NodePort`
+Service EC2 HTTP port 80 par KIND port mapping ke through reachable hoti hai.
 
 ## Install
 
-KIND cluster ready hone ke baad:
+KIND cluster ready hone ke baad repo root se:
 
 ```bash
 ./scripts/install-argocd.sh
+kubectl -n argocd get applications
 ```
 
-Script official Argo CD `v3.6.6` install karta hai, Deployments ready hone ka
-wait karta hai, `project.yaml` apply karta hai, aur root
-`app-of-apps.yaml` bootstrap karta hai.
+Script Argo CD `v3.6.6` install/wait karta hai, `project.yaml` apply karta hai,
+aur `app-of-apps.yaml` se root Application create karta hai. Root Application
+`flask-app.yaml` child Application ko Git se sync karta hai.
 
-Manual equivalent:
+## Files and source
 
-```bash
-kubectl create namespace argocd
-kubectl apply -n argocd \
-  -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.6/manifests/install.yaml
-kubectl -n argocd wait --for=condition=Available deployment \
-  --all --timeout=10m
-kubectl apply -f argocd/project.yaml
-kubectl apply -f argocd/app-of-apps.yaml
-```
+* `project.yaml`: GitHub source repository aur `flask-app` namespace allow
+  karta hai; cluster-wide resources ki allowlist sirf Namespace tak limited hai.
+* `app-of-apps.yaml`: GitHub `argocd/` path monitor karke child Application
+  YAML apply karta hai; project/root YAML exclude hain.
+* `flask-app.yaml`: `kubernetes/flask-app` plain YAML directory ko
+  `flask-app` namespace mein sync karta hai.
 
-`argocd/project.yaml` mein GitHub `REPLACE_WITH_OWNER` value ko push karne se
-pehle actual owner se replace karna zaroori hai. Public Git repo Argo CD
-credentials ke bina clone hota hai. Private repo use karne par UI ke
-**Settings > Repositories** mein read-only deploy key/PAT configure karein;
-secret ko YAML/ Git mein commit na karein.
+Flask Application `main` branch track karti hai aur automated sync,
+`selfHeal`, pruning aur namespace creation enable hain. `prune: true` ke
+kaaran Git se manifest delete karna cluster resource delete kar sakta hai;
+changes review karke push karein.
 
-## Dashboard private rakhein
+## GitHub repository
 
-Public Security Group rule/NodePort/Ingress mat banayein. EC2 par:
+`REPLACE_WITH_OWNER` ko teen Argo YAML files mein actual GitHub username/org
+se replace karke commit/push karein. Public repository credentials ke bina
+clone hoti hai. Private repo use karne par Argo CD Settings → Repositories
+mein read-only deploy key/PAT configure karein; secret Git mein commit na karein.
+
+## Private dashboard access
+
+Security Group mein Argo CD port expose na karein. EC2 par loopback-only
+port-forward:
 
 ```bash
 kubectl -n argocd port-forward --address 127.0.0.1 \
   svc/argocd-server 8443:443
 ```
 
-Workstation se separate SSH tunnel:
+Workstation se SSH tunnel:
 
 ```bash
 ssh -i ./your-key.pem -L 8443:127.0.0.1:8443 ubuntu@EC2_PUBLIC_IP
 ```
 
-`https://localhost:8443` open karein. Initial password:
+`https://localhost:8443` visit karein. Initial password:
 
 ```bash
 kubectl -n argocd get secret argocd-initial-admin-secret \
   -o jsonpath='{.data.password}' | base64 --decode
 ```
 
-Login ke baad password rotate karein aur Git mein kabhi na rakhein.
+Login ke baad password rotate karein.
 
-## Helm integration aur sources
-
-* `flask-app.yaml`: GitHub repo, path `helm/flask-app`, destination
-  `flask-app`, Helm release `flask-app`.
-* `nginx-ingress.yaml`: official F5 chart repo
-  `https://helm.nginx.com/stable`, chart `nginx-ingress`, version `2.9.2`.
-  Git source reference `values` se `$values/helm/nginx-ingress/values.yaml`
-  load hota hai.
-* `app-of-apps.yaml`: GitHub repo ke `argocd/` folder se child apps banata
-  hai; root aur manually bootstrap project file exclude hain.
-* `project.yaml`: allowed source repos aur namespaces `flask-app`,
-  `ingress-nginx` tak constrain karta hai.
-
-Dono child apps mein automated sync, `selfHeal`, `prune`,
-`CreateNamespace=true` aur `PruneLast=true` set hain. Argo CD Helm ko
-`helm template` jaisa rendering engine banata hai; cluster objects ka lifecycle
-Argo CD maintain karta hai.
-
-## Sync aur self-heal
-
-Git mein values/template commit aur push karne par Argo CD repo poll karke
-desired manifests render/sync karta hai. `selfHeal: true` manual kubectl
-changes ko Git state par lautata hai. `prune: true` Git se hataye gaye
-resources delete karta hai. Flask image update ke liye:
-
-1. Image ko manually Docker Hub par push karein.
-2. `helm/flask-app/values.yaml` mein `image.tag` update karein.
-3. Git commit/push karein.
-4. `kubectl -n argocd get applications` aur rollout check karein.
-
-## Diagnostics
+## Sync status and diagnostics
 
 ```bash
 kubectl -n argocd get applications
 kubectl -n argocd describe application flask-app
-kubectl -n argocd describe application nginx-ingress
 kubectl -n argocd logs deployment/argocd-repo-server
 kubectl -n argocd logs deployment/argocd-application-controller
 ```
 
-* `ComparisonError`: source path, branch, chart version, Git URL aur remote
-  Helm repository reachability check karein.
-* `SyncFailed`: Application Conditions dekhein; AppProject source/destination
-  allowlist aur private Git credentials verify karein.
-* `OutOfSync`: Git commit actually push hua ho; Argo refresh karein. Manual
-  changes self-heal se revert hongi.
-* `ImagePullBackOff`: Flask chart values mein repository/tag Docker Hub par
-  maujood honi chahiye; private images ke liye separate pull secret lagega.
+`OutOfSync` par repo URL, branch, path, YAML aur pushed commit verify karein.
+`SyncFailed` par Application Conditions aur AppProject source/destination
+allowlist check karein. `selfHeal` manual cluster changes ko Git state par
+lautata hai; image rollback ke liye Deployment YAML ka image tag Git mein
+revert karke push karein.
 
-High-level tests ke liye repo root se `./scripts/verify.sh` chalayein. Cleanup
-root Application delete karke child apps/workloads cascade karta hai:
+`project.yaml` App of Apps se excluded hai. Existing cluster mein project
+policy update karne ke liye updated repo checkout se manually apply karein:
 
 ```bash
-./cleanup.sh
+kubectl apply -f argocd/project.yaml
 ```

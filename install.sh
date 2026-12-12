@@ -9,9 +9,9 @@ if [[ "${EUID}" -eq 0 ]]; then
   exit 1
 fi
 
-if grep -R -n -E 'REPLACE_WITH_OWNER|REPLACE_WITH_DOCKERHUB_USERNAME' \
-  "${repository_root}/argocd" "${repository_root}/helm/flask-app/values.yaml"; then
-  echo "Replace the GitHub owner and Docker Hub username, commit, and push before installation." >&2
+if grep -R -n --include='*.yaml' --include='*.yml' \
+  'REPLACE_WITH_OWNER' "${repository_root}/argocd"; then
+  echo "Replace the GitHub owner, commit, and push before installation." >&2
   exit 1
 fi
 
@@ -21,7 +21,6 @@ sudo apt-get install -y python3-yaml
 "${repository_root}/scripts/install-docker.sh"
 "${repository_root}/scripts/install-kubectl.sh"
 "${repository_root}/scripts/install-kind.sh"
-"${repository_root}/scripts/install-helm.sh"
 
 if ! docker info >/dev/null 2>&1; then
   echo >&2
@@ -33,4 +32,5 @@ fi
 "${repository_root}/scripts/create-cluster.sh"
 "${repository_root}/scripts/install-argocd.sh"
 
-echo "Bootstrap complete. Wait for the child Applications, then run ./scripts/verify.sh."
+echo "Bootstrap complete. Argo CD will apply the plain Kubernetes YAML manifests."
+echo "Wait for the child Applications, then run ./scripts/verify.sh."

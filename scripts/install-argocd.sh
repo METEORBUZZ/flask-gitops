@@ -18,10 +18,9 @@ if ! kubectl --context "${expected_context}" cluster-info >/dev/null 2>&1; then
   exit 1
 fi
 
-if grep -R -n -E 'REPLACE_WITH_OWNER|REPLACE_WITH_DOCKERHUB_USERNAME' \
-  "${repository_root}/argocd" \
-  "${repository_root}/helm/flask-app/values.yaml"; then
-  echo "Replace GitHub and Docker Hub placeholders, commit, and push before bootstrapping Argo CD." >&2
+if grep -R -n --include='*.yaml' --include='*.yml' \
+  'REPLACE_WITH_OWNER' "${repository_root}/argocd"; then
+  echo "Replace the GitHub owner, commit, and push before bootstrapping Argo CD." >&2
   exit 1
 fi
 

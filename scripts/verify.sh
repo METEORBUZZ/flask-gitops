@@ -3,29 +3,22 @@ set -Eeuo pipefail
 
 script_directory="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repository_root="$(cd -- "${script_directory}/.." && pwd)"
-temporary_directory="$(mktemp -d)"
-trap 'rm -rf "${temporary_directory}"' EXIT
 
 fail() {
   echo "VERIFY FAILED: $*" >&2
   exit 1
 }
 
-for command_name in docker kind kubectl helm python3 curl; do
+for command_name in docker kind kubectl python3 curl; do
   command -v "${command_name}" >/dev/null 2>&1 \
     || fail "Missing '${command_name}'. Follow the installation steps in README.md."
 done
 
 docker info >/dev/null 2>&1 \
-  || fail "Docker daemon is unavailable or your user lacks permission. Try: sudo systemctl status docker; id; docker info"
+  || fail "Docker daemon is unavailable or your user lacks permission. Check: sudo systemctl status docker; id; docker info"
 
 python3 -c 'import yaml' >/dev/null 2>&1 \
   || fail "PyYAML is missing. Install it with: sudo apt-get update && sudo apt-get install -y python3-yaml"
-
-if grep -R -n -E 'REPLACE_WITH_OWNER|REPLACE_WITH_DOCKERHUB_USERNAME' \
-  "${repository_root}/argocd" "${repository_root}/helm"; then
-  fail "Repository placeholders remain. Set the GitHub owner and Docker Hub image in argocd/ and helm/flask-app/values.yaml."
-fi
 
 python3 - "${repository_root}" <<'PY'
 from pathlib import Path
@@ -33,97 +26,79 @@ import sys
 import yaml
 
 root = Path(sys.argv[1])
-files = []
-for directory in ("argocd", "kind", "helm"):
-    files.extend((root / directory).rglob("*.yaml"))
-    files.extend((root / directory).rglob("*.yml"))
-files = [path for path in files if "templates" not in path.parts]
+files = sorted(
+    path
+    for folder in ("argocd", "kind", "kubernetes")
+    for path in (root / folder).rglob("*")
+    if path.is_file() and path.suffix in {".yaml", ".yml"}
+)
 if not files:
     raise SystemExit("No YAML files found to validate")
 
-for path in sorted(files):
+for path in files:
     try:
-        list(yaml.safe_load_all(path.read_text(encoding="utf-8")))
+        documents = list(yaml.safe_load_all(path.read_text(encoding="utf-8")))
     except yaml.YAMLError as error:
         raise SystemExit(f"Invalid YAML in {path.relative_to(root)}: {error}") from error
-print(f"YAML syntax valid: {len(files)} source files")
+    if not documents or any(document is None for document in documents):
+        raise SystemExit(f"Empty YAML document in {path.relative_to(root)}")
 
 def load(relative_path):
     return yaml.safe_load((root / relative_path).read_text(encoding="utf-8"))
 
 flask_app = load("argocd/flask-app.yaml")
-nginx_app = load("argocd/nginx-ingress.yaml")
+root_app = load("argocd/app-of-apps.yaml")
 project = load("argocd/project.yaml")
-apps = (flask_app, nginx_app)
-for app in apps:
-    policy = app["spec"]["syncPolicy"]["automated"]
-    if not policy.get("selfHeal") or not policy.get("prune"):
-        raise SystemExit(f"Automated self-heal/prune missing in {app['metadata']['name']}")
 
-if flask_app["spec"]["source"]["path"] != "helm/flask-app":
-    raise SystemExit("Flask Argo CD source must point to helm/flask-app")
-nginx_sources = nginx_app["spec"]["sources"]
-if (nginx_sources[0].get("chart") != "nginx-ingress"
-        or nginx_sources[0].get("targetRevision") != "2.9.2"
-        or "$values/helm/nginx-ingress/values.yaml"
-        not in nginx_sources[0]["helm"]["valueFiles"]
-        or nginx_sources[1].get("ref") != "values"):
-    raise SystemExit("NGINX Argo CD chart version or Git values source is incorrect")
-if "https://helm.nginx.com/stable" not in project["spec"]["sourceRepos"]:
-    raise SystemExit("AppProject does not allow the official NGINX Helm repository")
+policy = flask_app["spec"]["syncPolicy"]["automated"]
+if policy.get("selfHeal") is not True or policy.get("prune") is not True:
+    raise SystemExit("Automated self-heal/prune missing in flask-app")
+source = flask_app["spec"]["source"]
+if "helm" in source or "sources" in flask_app["spec"]:
+    raise SystemExit("flask-app must use plain Kubernetes YAML")
+if "REPLACE_WITH_OWNER" in source["repoURL"]:
+    raise SystemExit("GitHub owner placeholder remains in flask-app")
+if source["path"] != "kubernetes/flask-app":
+    raise SystemExit("Incorrect Flask Argo CD source path")
+if not (root / source["path"]).is_dir():
+    raise SystemExit(f"Argo CD source directory does not exist: {source['path']}")
+if project["spec"]["destinations"] != [{
+    "namespace": "flask-app",
+    "server": "https://kubernetes.default.svc",
+}]:
+    raise SystemExit("AppProject must restrict deployment to the flask-app namespace")
+
+if "REPLACE_WITH_OWNER" in root_app["spec"]["source"]["repoURL"]:
+    raise SystemExit("GitHub owner placeholder remains in the App of Apps")
+if project["spec"]["sourceRepos"] != [root_app["spec"]["source"]["repoURL"]]:
+    raise SystemExit("AppProject source repository does not match the App of Apps")
 
 kind_config = load("kind/kind-config.yaml")
 mappings = {
     (item["hostPort"], item["containerPort"])
     for item in kind_config["nodes"][0]["extraPortMappings"]
 }
-if (80, 30080) not in mappings or (443, 30443) not in mappings:
-    raise SystemExit("KIND HTTP/HTTPS host-to-NodePort mappings are incorrect")
-print("Argo CD chart sources, sync policies, and KIND mappings are consistent")
+if mappings != {(80, 30080)}:
+    raise SystemExit("KIND must map EC2 HTTP port 80 to NodePort 30080 only")
+
+flask_deployment = load("kubernetes/flask-app/deployment.yaml")
+flask_service = load("kubernetes/flask-app/service.yaml")
+flask_container = flask_deployment["spec"]["template"]["spec"]["containers"][0]
+if flask_container["image"] != "docker.io/pramodtopzz/flask-gitops-demo:1.0.0":
+    raise SystemExit("Flask image does not match the published Docker Hub image")
+if flask_container["ports"][0]["containerPort"] != 5000:
+    raise SystemExit("Flask container port is not 5000")
+if flask_service["spec"]["selector"] != flask_deployment["spec"]["selector"]["matchLabels"]:
+    raise SystemExit("Flask Service selector does not match the Deployment")
+if flask_service["spec"]["type"] != "NodePort":
+    raise SystemExit("Flask Service must be exposed as NodePort")
+service_port = flask_service["spec"]["ports"][0]
+if service_port["nodePort"] != 30080 or service_port["port"] != 80:
+    raise SystemExit("Flask Service must expose NodePort 30080 on service port 80")
+
+print(f"YAML syntax valid: {len(files)} source files")
+print("Argo CD sync, Flask image/Service, and direct KIND NodePort mapping are consistent")
 PY
-
-helm lint "${repository_root}/helm/flask-app" \
-  || fail "Flask Helm chart lint failed."
-helm template flask-app "${repository_root}/helm/flask-app" \
-  --namespace flask-app >"${temporary_directory}/flask-app.yaml" \
-  || fail "Flask Helm chart failed to render."
-
-helm repo add --force-update nginx-stable https://helm.nginx.com/stable >/dev/null \
-  || fail "Could not register the official F5 NGINX Helm repository."
-helm repo update nginx-stable >/dev/null \
-  || fail "Could not refresh the official F5 NGINX Helm repository index."
-helm pull nginx-stable/nginx-ingress --version 2.9.2 \
-  --untar --untardir "${temporary_directory}" \
-  || fail "Could not download pinned NGINX chart 2.9.2."
-helm lint "${temporary_directory}/nginx-ingress" \
-  -f "${repository_root}/helm/nginx-ingress/values.yaml" \
-  || fail "Pinned NGINX chart lint failed."
-helm template nginx-ingress nginx-stable/nginx-ingress \
-  --version 2.9.2 --namespace ingress-nginx \
-  -f "${repository_root}/helm/nginx-ingress/values.yaml" \
-  >"${temporary_directory}/nginx-ingress.yaml" \
-  || fail "Pinned NGINX chart failed to render."
-
-python3 - "${temporary_directory}" <<'PY'
-from pathlib import Path
-import sys
-import yaml
-
-directory = Path(sys.argv[1])
-for filename in ("flask-app.yaml", "nginx-ingress.yaml"):
-    try:
-        documents = list(yaml.safe_load_all((directory / filename).read_text()))
-    except yaml.YAMLError as error:
-        raise SystemExit(f"Rendered YAML is invalid in {filename}: {error}") from error
-    if not documents:
-        raise SystemExit(f"No Kubernetes resources rendered in {filename}")
-    print(f"Rendered YAML valid: {filename} ({len(documents)} resources)")
-PY
-
-grep -q 'nodePort: 30080' "${temporary_directory}/nginx-ingress.yaml" \
-  || fail "NGINX HTTP NodePort 30080 is missing."
-grep -q 'image: nginx/nginx-ingress:5.8.2' "${temporary_directory}/nginx-ingress.yaml" \
-  || fail "NGINX controller image does not match the pinned 5.8.2 chart."
 
 kind get clusters | grep -Fxq flask-gitops \
   || fail "KIND cluster flask-gitops is not running. Run ./scripts/create-cluster.sh."
@@ -158,19 +133,19 @@ wait_for_application() {
   fail "Argo CD application '${application}' did not become Synced/Healthy (got ${sync_status}/${health_status})."
 }
 
-wait_for_application nginx-ingress
 wait_for_application flask-app
 kubectl -n flask-app rollout status deployment/flask-app --timeout=180s \
   || fail "Flask Deployment did not become available."
-kubectl -n flask-app get service flask-app >/dev/null \
-  || fail "Flask Service was not created."
-kubectl -n flask-app get ingress flask-app >/dev/null \
-  || fail "Flask Ingress was not created."
+kubectl -n flask-app get endpoints flask-app -o jsonpath='{.subsets[0].addresses[0].ip}' \
+  | grep -q . || fail "Flask Service has no ready endpoints."
+kubectl -n flask-app get service flask-app \
+  -o jsonpath='{.spec.ports[?(@.name=="http")].nodePort}' \
+  | grep -Fxq 30080 || fail "Flask HTTP NodePort 30080 is missing."
 
 response="$(curl --fail --silent --show-error \
-  --max-time 10 -H 'Host: flask.local' http://127.0.0.1/)" \
-  || fail "HTTP request through EC2 host port 80 failed. Check KIND mapping, NGINX Service, Ingress, and security group."
-grep -q '"application":"flask-gitops-demo"' <<<"${response}" \
-  || fail "HTTP endpoint responded, but body was unexpected: ${response}"
+  --max-time 10 http://127.0.0.1/healthz)" \
+  || fail "HTTP request through host port 80 failed. Check KIND mapping, Flask Service, and security group."
+grep -q '"status":"ok"' <<<"${response}" \
+  || fail "Health endpoint returned an unexpected response: ${response}"
 
-echo "All checks passed. Application response: ${response}"
+echo "All checks passed. Health response: ${response}"

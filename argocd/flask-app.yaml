@@ -8,13 +8,9 @@ metadata:
 spec:
   project: flask-gitops
   source:
-    repoURL: https://github.com/REPLACE_WITH_OWNER/flask-gitops.git
+    repoURL: https://github.com/METEORBUZZ/flask-gitops.git
     targetRevision: main
-    path: helm/flask-app
-    helm:
-      releaseName: flask-app
-      valueFiles:
-        - values.yaml
+    path: kubernetes/flask-app
   destination:
     server: https://kubernetes.default.svc
     namespace: flask-app

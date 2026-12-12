@@ -32,8 +32,4 @@ docker port "${cluster_name}-control-plane" 30080/tcp | grep -q ':80$' || {
   echo "KIND host port 80 is not mapped to NodePort 30080." >&2
   exit 1
 }
-docker port "${cluster_name}-control-plane" 30443/tcp | grep -q ':443$' || {
-  echo "KIND host port 443 is not mapped to NodePort 30443." >&2
-  exit 1
-}
 echo "KIND cluster '${cluster_name}' is ready."
