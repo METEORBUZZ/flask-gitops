@@ -1,0 +1,6 @@
+apiVersion: v2
+name: nginx-ingress
+description: Version record for the official F5 NGINX Ingress Helm chart
+type: application
+version: 2.9.2
+appVersion: "5.8.2"
