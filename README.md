@@ -172,22 +172,23 @@ securely configure karein; secret ko Git mein kabhi commit na karein.
 
 ### Docker Hub image manually build/push karein
 
-Docker Hub par public `flask-gitops-demo` repository banayein. `flask-app/`
-folder se manually:
+Docker Hub username `pramodtopzz` ka public `flask-gitops-demo` repository
+use ho raha hai. `flask-app/` folder se local image manually test karein:
 
 ```bash
-docker build --pull -t docker.io/DOCKERHUB_USERNAME/flask-gitops-demo:1.0.0 .
-docker run --rm -d --name flask-demo -p 5000:5000 \
-  docker.io/DOCKERHUB_USERNAME/flask-gitops-demo:1.0.0
+docker build --pull -t flask-gitops-demo:1.0.0 .
+docker run --rm -d --name flask-demo -p 127.0.0.1:5000:5000 flask-gitops-demo:1.0.0
 curl -fsS http://127.0.0.1:5000/healthz
 docker rm -f flask-demo
-docker login --username DOCKERHUB_USERNAME
-docker push docker.io/DOCKERHUB_USERNAME/flask-gitops-demo:1.0.0
+docker login --username pramodtopzz
+docker buildx build --platform linux/amd64,linux/arm64 \
+  --tag docker.io/pramodtopzz/flask-gitops-demo:1.0.0 --push .
 ```
 
-`DOCKERHUB_USERNAME` replace karein. Docker login password/access token
-interactive prompt mein enter karein. Expected health response
-`{"status":"ok"}`. Yeh manual image lifecycle hai; koi pipeline nahi.
+Docker login password/access token interactive prompt mein enter karein.
+Buildx command amd64 EC2 aur arm64 hosts dono ke liye image manually build
+karke push karta hai. Expected health response `{"status":"ok"}`. Yeh manual
+image lifecycle hai; koi pipeline nahi.
 
 ### GitOps values aur repo push karein
 
@@ -195,12 +196,11 @@ interactive prompt mein enter karein. Expected health response
 
 ```yaml
 image:
-  repository: docker.io/DOCKERHUB_USERNAME/flask-gitops-demo
+  repository: docker.io/pramodtopzz/flask-gitops-demo
   tag: "1.0.0"
 ```
 
-`DOCKERHUB_USERNAME` apne Docker Hub account se replace karein. Charon
-`argocd/*.yaml` files mein `REPLACE_WITH_OWNER` ko GitHub owner/org se
+Charon `argocd/*.yaml` files mein `REPLACE_WITH_OWNER` ko GitHub owner/org se
 replace karein. GitOps folder mein initial commit aur push:
 
 ```bash
