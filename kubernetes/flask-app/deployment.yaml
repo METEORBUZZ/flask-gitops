@@ -21,6 +21,6 @@ spec:
     spec:
       containers:
         - name: flask-app
-          image: pramodtopzz/flask-app-web:lates
+          image: pramodtopzz/flask-app-web:latest
           ports:
             - containerPort: 5000
