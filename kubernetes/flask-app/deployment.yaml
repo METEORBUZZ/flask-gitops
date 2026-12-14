@@ -21,6 +21,6 @@ spec:
     spec:
       containers:
         - name: flask-app
-          image: pramodtopzz/flask-gitops-demo:1.0.0
+          image: pramodtopzz/flask-app-web:lates
           ports:
             - containerPort: 5000
