@@ -21,7 +21,7 @@ spec:
     spec:
       containers:
         - name: flask-app
-          image: pramodtopzz/bustravel
+          image: pramodtopzz/bustravel:1.0.0
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 5000
